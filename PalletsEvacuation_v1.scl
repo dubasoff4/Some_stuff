@@ -1,0 +1,93 @@
+﻿FUNCTION_BLOCK "PalletsEvacuation"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT 
+      i_Start_Sequence : Bool;
+      i_Pallet_OnStopper : Bool;
+      i_Pallet_Removed : Bool;
+      i_Lift_IsUp : Bool;
+      i_Lift_IsDown : Bool;
+      i_Reset : Bool;
+   END_VAR
+
+   VAR_OUTPUT 
+      o_Lift_Up : Bool;
+      o_Lift_Middle : Bool;
+      o_Lift_Down : Bool;
+      o_Motor_On : Bool;
+      o_Ready_ToRemove : Bool;
+      o_Remove_InProgress : Bool;
+      o_Stopper_Down : Bool;
+   END_VAR
+
+   VAR_IN_OUT 
+      io_SequenceNumber : Int;
+   END_VAR
+
+   VAR 
+      R_Trig_Sequence2 {InstructionName := 'R_TRIG'; LibVersion := '1.0'; S7_SetPoint := 'False'} : R_TRIG;
+      F_Trig_Pallet_Removed {InstructionName := 'F_TRIG'; LibVersion := '1.0'} : F_TRIG;
+      Delay_Lift_Middle {InstructionName := 'TON_TIME'; LibVersion := '1.0'} : TON_TIME;
+      Delay_Start_Evacuation {InstructionName := 'TON_TIME'; LibVersion := '1.0'} : TON_TIME;
+      Delay_Sequence2 {InstructionName := 'TON_TIME'; LibVersion := '1.0'} : TON_TIME;
+   END_VAR
+
+
+BEGIN
+	
+	#R_Trig_Sequence2(CLK := #io_SequenceNumber = 2);
+	#F_Trig_Pallet_Removed(CLK := #i_Pallet_Removed);
+	#Delay_Lift_Middle(IN := #io_SequenceNumber = 2,
+	                   PT := T#3s);
+	#Delay_Start_Evacuation(IN := #i_Pallet_OnStopper,
+	                        PT := T#20s);
+	#Delay_Sequence2(IN := #io_SequenceNumber = 2,
+	                 PT := T#5s);
+	
+	
+	IF #i_Reset THEN
+	    #o_Motor_On := false;
+	    #o_Remove_InProgress := FALSE;
+	    #o_Stopper_Down := FALSE;
+	    #io_SequenceNumber := 0;
+	END_IF;
+	
+	CASE #io_SequenceNumber OF
+	    0:   (* Paleta na stoperze, po 20 sekundach autoryzacja wyjazdu*)
+	        IF #Delay_Start_Evacuation.Q THEN
+	            #o_Ready_ToRemove := true;
+	        END_IF;
+	        IF #i_Start_Sequence AND #i_Pallet_OnStopper THEN
+	            #o_Lift_Middle := FALSE;
+	            #o_Lift_Up := true;
+	            #o_Remove_InProgress := true;
+	            #io_SequenceNumber := 1;
+	        END_IF;
+	        
+	    1:  (* Paleta podniesiona, włączenie silnika S2, po 3 sekundach lift wraca do stanu Middle*)
+	        #o_Ready_ToRemove := FALSE;
+	        IF #i_Lift_IsUp THEN
+	            #o_Stopper_Down := true;
+	            #o_Motor_On := true;
+	            #io_SequenceNumber := 2;
+	        END_IF;
+	        
+	    2:   (* Negatywne zbocze czujnika kończy sekwencję *)
+	        #o_Stopper_Down := true;
+	        
+	        IF #Delay_Lift_Middle.Q THEN
+	            #o_Lift_Up := FALSE;
+	            #o_Lift_Middle := TRUE;
+	        END_IF;
+	        IF #F_Trig_Pallet_Removed.Q AND #Delay_Sequence2.Q THEN
+	            #o_Motor_On := false;
+	            #o_Remove_InProgress := FALSE;
+	            #o_Stopper_Down := FALSE;
+	            #o_Lift_Middle := FALSE;
+	            #io_SequenceNumber := 0;
+	        END_IF;
+	        
+	END_CASE;
+	
+END_FUNCTION_BLOCK
+
